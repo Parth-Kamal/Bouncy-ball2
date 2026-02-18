@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bounce Tales: Horde Edition</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Courier New', Courier, monospace; }
+        canvas { display: block; }
+        #ui {
+            position: absolute; top: 10px; left: 10px; color: #fff;
+            text-shadow: 2px 2px #000; pointer-events: none; width: calc(100% - 20px);
+        }
+        .stats-container { display: flex; justify-content: space-between; }
+        #health-border { width: 200px; height: 12px; border: 2px solid #fff; background: #333; }
+        #health-fill { width: 100%; height: 100%; background: #ff4757; transition: width 0.1s; }
+        #overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85); display: none; flex-direction: column;
+            justify-content: center; align-items: center; color: white; text-align: center;
+        }
+        button {
+            padding: 15px 30px; font-size: 20px; background: #ff4757; border: none;
+            color: white; cursor: pointer; border-radius: 4px; font-weight: bold; margin-top: 20px;
+        }
+        .warning { color: #ff4757; font-weight: bold; animation: blink 0.5s infinite; }
+        @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.3; } 100% { opacity: 1; } }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <div class="stats-container">
+        <div>
+            <div id="level-title" style="font-size: 20px; color: #f1c40f;">LEVEL 1</div>
+            <div id="health-border"><div id="health-fill"></div></div>
+        </div>
+        <div style="text-align: right;">
+            <div style="font-size: 20px;">RINGS: <span id="score">0</span>/<span id="total">0</span></div>
+            <div class="warning" id="horde-alert">ENEMIES DETECTED!</div>
+        </div>
+    </div>
+</div>
+
+<div id="overlay">
+    <h1 id="over-title">LEVEL COMPLETE</h1>
+    <p id="over-msg">Horde defeated!</p>
+    <button onclick="handleOverlayClick()" id="over-btn">NEXT LEVEL</button>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<script>
+/** 
+ * CONFIG & DATA 
+ */
+const GRAVITY = 0.5;
+const FRICTION = 0.88;
+const JUMP = -13.5;
+const ACCEL = 0.9;
+
+const LEVEL_DATA = [
+    {
+        name: "LEVEL 1: SLIME FIELDS",
+        bg: ["#1e3799", "#0c2461"],
+        platforms: [
+            {x: 0, y: 650, w: 500, h: 200}, {x: 600, y: 550, w: 300, h: 40},
+            {x: 1000, y: 550, w: 300, h: 40}, {x: 1400, y: 450, w: 300, h: 40},
+            {x: 1800, y: 550, w: 300, h: 40}, {x: 2200, y: 650, w: 1000, h: 200},
+            {x: 3300, y: 500, w: 700, h: 300}
+        ],
+        enemies: [
+            {x: 200, y: 610, type: 'ground'}, {x: 400, y: 610, type: 'ground'},
+            {x: 1100, y: 510, type: 'ground'}, {x: 1500, y: 410, type: 'ground'},
+            {x: 2300, y: 610, type: 'ground'}, {x: 2500, y: 610, type: 'ground'},
+            {x: 2700, y: 610, type: 'ground'}, {x: 2900, y: 610, type: 'ground'},
+            {x: 3400, y: 460, type: 'ground'}, {x: 3600, y: 460, type: 'ground'},
+            {x: 800, y: 300, type: 'air'}, {x: 2000, y: 250, type: 'air'}
+        ],
+        coins: [{x: 150, y: 600}, {x: 1150, y: 500}, {x: 2500, y: 600}, {x: 3800, y: 450}]
+    },
+    {
+        name: "LEVEL 2: THE GAUNTLET",
+        bg: ["#b71540", "#000000"],
+        platforms: [
+            {x: 0, y: 600, w: 400, h: 200}, {x: 500, y: 500, w: 200, h: 30},
+            {x: 800, y: 400, w: 200, h: 30}, {x: 1100, y: 500, w: 200, h: 30},
+            {x: 1400, y: 600, w: 200, h: 30}, {x: 1700, y: 500, w: 200, h: 30},
+            {x: 2000, y: 400, w: 200, h: 30}, {x: 2300, y: 300, w: 200, h: 30},
+            {x: 2700, y: 600, w: 1000, h: 200}
+        ],
+        enemies: [
+            // Intense ground enemies
+            {x: 100, y: 560, type: 'ground'}, {x: 300, y: 560, type: 'ground'},
+            {x: 2800, y: 560, type: 'ground'}, {x: 2950, y: 560, type: 'ground'},
+            {x: 3100, y: 560, type: 'ground'}, {x: 3250, y: 560, type: 'ground'},
+            // Many air enemies
+            {x: 600, y: 200, type: 'air'}, {x: 900, y: 150, type: 'air'}, 
+            {x: 1200, y: 250, type: 'air'}, {x: 1500, y: 200, type: 'air'},
+            {x: 1800, y: 150, type: 'air'}, {x: 2100, y: 200, type: 'air'}
+        ],
+        coins: [{x: 800, y: 350}, {x: 1800, y: 450}, {x: 3500, y: 550}]
+    }
+];
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const keys = {};
+
+window.addEventListener('keydown', e => keys[e.code] = true);
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+class Player {
+    constructor() {
+        this.x = 100; this.y = 400;
+        this.vx = 0; this.vy = 0;
+        this.r = 20;
+        this.hp = 100;
+        this.onGround = false;
+        this.invuln = 0;
+        this.sx = 1; this.sy = 1; // Stretch
+    }
+    update() {
+        if (keys['ArrowRight']) this.vx += ACCEL;
+        if (keys['ArrowLeft']) this.vx -= ACCEL;
+        this.vx *= FRICTION;
+        this.vy += GRAVITY;
+        this.x += this.vx;
+        this.y += this.vy;
+
+        if (keys['Space'] && this.onGround) {
+            this.vy = JUMP;
+            this.onGround = false;
+            this.sx = 0.7; this.sy = 1.3;
+        }
+
+        this.sx += (1 - this.sx) * 0.1;
+        this.sy += (1 - this.sy) * 0.1;
+        if (this.invuln > 0) this.invuln--;
+    }
+    draw(camX) {
+        ctx.save();
+        ctx.translate(this.x - camX, this.y);
+        if (this.invuln % 6 > 3) ctx.globalAlpha = 0.4;
+        ctx.scale(this.sx, this.sy);
+        let g = ctx.createRadialGradient(-5, -5, 2, 0, 0, this.r);
+        g.addColorStop(0, '#ff4757'); g.addColorStop(1, '#ff6b6b');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(0, 0, this.r, 0, Math.PI*2); ctx.fill();
+        ctx.restore();
+    }
+}
+
+class Enemy {
+    constructor(data) {
+        this.x = data.x; this.y = data.y; this.type = data.type;
+        this.startX = data.x; this.startY = data.y;
+        this.alive = true;
+        this.dir = Math.random() > 0.5 ? 1 : -1;
+        this.timer = Math.random() * 100;
+        this.speed = data.type === 'air' ? 3 : 2;
+    }
+    update() {
+        if (!this.alive) return;
+        this.timer += 0.05;
+        if (this.type === 'ground') {
+            this.x += this.speed * this.dir;
+            if (Math.abs(this.x - this.startX) > 150) this.dir *= -1;
+        } else {
+            // Flying wave pattern
+            this.x += this.speed * this.dir;
+            this.y = this.startY + Math.sin(this.timer) * 80;
+            if (Math.abs(this.x - this.startX) > 400) this.dir *= -1;
+        }
+    }
+    draw(camX) {
+        if (!this.alive) return;
+        ctx.fillStyle = this.type === 'ground' ? '#2f3542' : '#7158e2';
+        let size = this.type === 'ground' ? 35 : 25;
+        ctx.fillRect(this.x - camX - size/2, this.y - size/2, size, size);
+        // Angry eyes
+        ctx.fillStyle = 'white';
+        ctx.fillRect(this.x - camX - 10, this.y - 5, 5, 5);
+        ctx.fillRect(this.x - camX + 5, this.y - 5, 5, 5);
+    }
+}
+
+class Engine {
+    constructor() {
+        this.lvlIdx = 0;
+        this.player = new Player();
+        this.loadLevel(0);
+    }
+    loadLevel(idx) {
+        const data = LEVEL_DATA[idx];
+        this.platforms = data.platforms;
+        this.enemies = data.enemies.map(e => new Enemy(e));
+        this.coins = data.coins.map(c => ({...c, collected: false}));
+        this.camX = 0;
+        this.score = 0;
+        this.gameOver = false;
+        this.player.x = 100; this.player.y = 400;
+        document.getElementById('level-title').innerText = data.name;
+        document.getElementById('total').innerText = this.coins.length;
+        this.updateUI();
+    }
+    update() {
+        if (this.gameOver) return;
+        this.player.update();
+        this.enemies.forEach(e => e.update());
+
+        // Platform Collisions
+        this.player.onGround = false;
+        this.platforms.forEach(p => {
+            if (this.player.x + this.player.r > p.x && this.player.x - this.player.r < p.x + p.w) {
+                if (this.player.vy > 0 && this.player.y + this.player.r > p.y && this.player.y < p.y + p.h) {
+                    this.player.y = p.y - this.player.r;
+                    if (this.player.vy > 4) { this.player.sx = 1.4; this.player.sy = 0.6; }
+                    this.player.vy = 0;
+                    this.player.onGround = true;
+                }
+            }
+        });
+
+        // Enemy Interactions
+        this.enemies.forEach(e => {
+            if (!e.alive) return;
+            let d = Math.hypot(this.player.x - e.x, this.player.y - e.y);
+            if (d < 40) {
+                if (this.player.vy > 0 && this.player.y < e.y) {
+                    e.alive = false;
+                    this.player.vy = -12; // Bounce off enemy head
+                } else if (this.player.invuln <= 0) {
+                    this.player.hp -= 25;
+                    this.player.invuln = 60;
+                    this.player.vx = this.player.x < e.x ? -15 : 15;
+                    this.updateUI();
+                }
+            }
+        });
+
+        // Collectibles
+        this.coins.forEach(c => {
+            if (!c.collected && Math.hypot(this.player.x - c.x, this.player.y - c.y) < 35) {
+                c.collected = true;
+                this.score++;
+                this.updateUI();
+            }
+        });
+
+        // Cam follow
+        this.camX += (this.player.x - canvas.width/2 - this.camX) * 0.1;
+        this.camX = Math.max(0, this.camX);
+
+        if (this.player.hp <= 0 || this.player.y > canvas.height) this.endGame(false);
+        if (this.score >= this.coins.length) this.endGame(true);
+    }
+    updateUI() {
+        document.getElementById('health-fill').style.width = this.player.hp + '%';
+        document.getElementById('score').innerText = this.score;
+    }
+    endGame(win) {
+        this.gameOver = true;
+        const overlay = document.getElementById('overlay');
+        overlay.style.display = 'flex';
+        document.getElementById('over-title').innerText = win ? "LEVEL CLEAR" : "DEFEATED";
+        document.getElementById('over-msg').innerText = win ? "You collected all rings!" : "The horde was too strong.";
+        document.getElementById('over-btn').innerText = win ? (this.lvlIdx < LEVEL_DATA.length-1 ? "NEXT LEVEL" : "REPLAY") : "TRY AGAIN";
+    }
+    draw() {
+        const data = LEVEL_DATA[this.lvlIdx];
+        let g = ctx.createLinearGradient(0,0,0,canvas.height);
+        g.addColorStop(0, data.bg[0]); g.addColorStop(1, data.bg[1]);
+        ctx.fillStyle = g; ctx.fillRect(0,0,canvas.width, canvas.height);
+
+        // Simple stars/dust background
+        ctx.fillStyle = "rgba(255,255,255,0.2)";
+        for(let i=0; i<20; i++) {
+            ctx.fillRect(((i*300) - this.camX*0.2) % canvas.width, (i*50) % canvas.height, 2, 2);
+        }
+
+        this.platforms.forEach(p => {
+            ctx.fillStyle = '#10ac84';
+            ctx.fillRect(p.x - this.camX, p.y, p.w, p.h);
+            ctx.fillStyle = '#1dd1a1';
+            ctx.fillRect(p.x - this.camX, p.y, p.w, 6);
+        });
+
+        this.coins.forEach(c => {
+            if (c.collected) return;
+            ctx.fillStyle = '#f1c40f';
+            ctx.beginPath(); ctx.arc(c.x - this.camX, c.y, 12, 0, Math.PI*2); ctx.fill();
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+        });
+
+        this.enemies.forEach(e => e.draw(this.camX));
+        this.player.draw(this.camX);
+    }
+}
+
+let engine = new Engine();
+
+function handleOverlayClick() {
+    if (engine.player.hp <= 0 || engine.player.y > canvas.height) {
+        engine.player.hp = 100;
+        engine.loadLevel(engine.lvlIdx);
+    } else {
+        engine.lvlIdx = (engine.lvlIdx + 1) % LEVEL_DATA.length;
+        engine.player.hp = 100;
+        engine.loadLevel(engine.lvlIdx);
+    }
+    document.getElementById('overlay').style.display = 'none';
+}
+
+function resize() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+}
+
+function loop() {
+    engine.update();
+    engine.draw();
+    requestAnimationFrame(loop);
+}
+
+window.addEventListener('resize', resize);
+resize();
+loop();
+</script>
+</body>
+</html>
